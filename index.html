@@ -494,6 +494,12 @@
               </div>
             </div>
 
+            <div>
+              <label for="newCatProveedor" class="block text-[10px] font-semibold text-slate-600 mb-0.5">Proveedor Habitual</label>
+              <select id="newCatProveedor" class="w-full rounded-xl border border-slate-300 px-2.5 py-1.5 text-xs bg-white text-slate-900">
+              </select>
+            </div>
+
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label for="newCatUnidadMedida" class="block text-[10px] font-semibold text-slate-600">Unidad Compra</label>
@@ -562,6 +568,12 @@
               <label for="catNombreInput" class="block text-xs font-semibold text-slate-700 mb-1">Nombre del Producto *</label>
               <input type="text" id="catNombreInput" required placeholder="Ej. Mezcal Artesanal 1 Galón"
                 class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            </div>
+
+            <div>
+              <label for="catProveedorInput" class="block text-xs font-semibold text-slate-700 mb-1">Proveedor Habitual</label>
+              <select id="catProveedorInput" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white text-slate-900">
+              </select>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -654,7 +666,7 @@
               <h3 class="text-base font-bold text-slate-900">Listado de Productos Existentes</h3>
               <p class="text-xs text-slate-500">Usa un producto en movimientos, edítalo o elimínalo.</p>
             </div>
-            <input type="search" id="fullCatalogSearch" placeholder="Buscar por nombre o código..."
+            <input type="search" id="fullCatalogSearch" placeholder="Buscar por nombre, proveedor o código..."
               class="w-full sm:w-64 rounded-xl border border-slate-300 px-3 py-2 text-xs sm:text-sm" />
           </div>
 
@@ -663,6 +675,7 @@
               <thead>
                 <tr class="border-b border-slate-200 bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500">
                   <th class="py-2.5 px-3">Producto</th>
+                  <th class="py-2.5 px-3">Proveedor</th>
                   <th class="py-2.5 px-3">Código / SKU</th>
                   <th class="py-2.5 px-3 text-right">Rendimiento</th>
                   <th class="py-2.5 px-3 text-right">Costo Compra</th>
@@ -1144,6 +1157,7 @@
       {
         id: 'CAT-MEZCAL-GALON',
         nombre: 'Mezcal Artesanal Donceles (Galón a Onzas)',
+        proveedor: 'Mezcalería Donceles',
         codigo: '7509990001112',
         codigoAlterno: 'MEZ-GAL-01',
         unidadMedida: 'Galón',
@@ -1157,6 +1171,7 @@
       {
         id: 'CAT-JUMEX-6PK',
         nombre: 'Jumex Único Fresco Naranja 960ml (Paquete 6PK)',
+        proveedor: "Sam's Club",
         codigo: '7501013102987',
         codigoAlterno: '7501013106930',
         unidadMedida: 'Paquete',
@@ -1170,6 +1185,7 @@
       {
         id: 'CAT-JUMEX-PZ',
         nombre: 'Jumex Único Fresco Naranja 960ml (Pieza Suelta)',
+        proveedor: "Sam's Club",
         codigo: '7501013106930',
         codigoAlterno: '7501013102987',
         unidadMedida: 'Pieza',
@@ -1183,6 +1199,7 @@
       {
         id: 'CAT-COCA-12',
         nombre: 'Coca-Cola Regular 355ml (Paquete 12)',
+        proveedor: 'Walmart',
         codigo: '7501055300077',
         codigoAlterno: '',
         unidadMedida: 'Paquete',
@@ -1196,6 +1213,7 @@
       {
         id: 'CAT-PAPEL-48',
         nombre: 'Rollo de Papel Higiénico Institucional',
+        proveedor: 'Aurrera',
         codigo: '7509991000481',
         codigoAlterno: '',
         unidadMedida: 'Paquete',
@@ -1311,7 +1329,10 @@
         const rawCat = localStorage.getItem(STORAGE_KEYS.CATALOG);
         const rawMov = localStorage.getItem(STORAGE_KEYS.MOVEMENTS);
         const rawProv = localStorage.getItem(STORAGE_KEYS.PROVIDERS);
-        catalog = rawCat ? JSON.parse(rawCat) : [...DEFAULT_CATALOG];
+        catalog = rawCat ? JSON.parse(rawCat).map((c) => ({
+          ...c,
+          proveedor: String(c.proveedor || c.Proveedor || '').trim()
+        })) : [...DEFAULT_CATALOG];
         movements = rawMov ? JSON.parse(rawMov).map((m) => ({
           ...m,
           almacen: normalizeWarehouseName(m.almacen),
@@ -1342,6 +1363,7 @@
         .map((c, idx) => ({
           id: String(c.id || c.ID || `CAT-REM-${idx + 1}`),
           nombre: String(c.nombre || c.producto || c.Nombre || c.Producto || '').trim(),
+          proveedor: String(c.proveedor || c.Proveedor || c.proveedor_habitual || '').trim(),
           codigo: String(c.codigo || c.codigo_barras || c.Codigo || '').trim(),
           codigoAlterno: String(c.codigoAlterno || c.codigo_alterno || '').trim(),
           unidadMedida: String(c.unidadMedida || c.presentacion || 'Pieza').trim(),
@@ -1528,6 +1550,7 @@
           codigo: catItem.codigo || catItem.id || '',
           sku: catItem.codigo || catItem.id || '',
           nombre: catItem.nombre || '',
+          proveedor: catItem.proveedor || '',
           rama: catItem.rama || '',
           subRama: catItem.subRama || '',
           presentacion: catItem.unidadMedida || 'Pieza',
@@ -1812,6 +1835,12 @@
       if (!item) return;
       document.getElementById('codigoBarrasInput').value = item.codigo || '';
       document.getElementById('productoNombreInput').value = item.nombre;
+      if (item.proveedor && document.getElementById('tipoMovimiento').value === 'ENTRADA') {
+        const provSel = document.getElementById('proveedorSelect');
+        if (provSel && Array.from(provSel.options).some((o) => o.value === item.proveedor)) {
+          provSel.value = item.proveedor;
+        }
+      }
       if (item.rama) {
         document.getElementById('ramaSelect').value = item.rama;
         populateSubRamaOptions(item.rama, item.subRama || '');
@@ -1838,6 +1867,7 @@
       if (!q) return catalog;
       return catalog.filter((item) =>
         item.nombre.toLowerCase().includes(q) ||
+        (item.proveedor || '').toLowerCase().includes(q) ||
         (item.codigo || '').toLowerCase().includes(q) ||
         (item.codigoAlterno || '').toLowerCase().includes(q)
       );
@@ -1891,6 +1921,7 @@
             <p class="text-xs sm:text-sm font-semibold text-slate-900 truncate">${escapeAttr(item.nombre)}</p>
             <p class="text-[11px] text-slate-500">
               ${item.codigo ? `<span class="font-mono">${escapeAttr(item.codigo)}</span>` : '<span class="italic text-amber-800">Sin código</span>'}
+              ${item.proveedor ? `· <span class="font-medium text-emerald-800">${escapeAttr(item.proveedor)}</span>` : ''}
               · 1 ${escapeAttr(uComp)} = ${item.piezasPorEmpaque || 1} ${escapeAttr(uSal)}${escapeAttr(areaLabel)}
             </p>
           </div>
@@ -1936,6 +1967,7 @@
         if (!quickQuery) return true;
         return (
           item.nombre.toLowerCase().includes(quickQuery) ||
+          (item.proveedor || '').toLowerCase().includes(quickQuery) ||
           (item.codigo || '').toLowerCase().includes(quickQuery) ||
           (item.codigoAlterno || '').toLowerCase().includes(quickQuery)
         );
@@ -1956,6 +1988,7 @@
               <p class="text-xs font-bold text-slate-900 truncate">${escapeAttr(item.nombre)}</p>
               <p class="text-[11px] text-slate-500">
                 ${item.codigo ? `<span class="font-mono">${escapeAttr(item.codigo)}</span>` : '<span class="italic text-amber-800">Sin código</span>'}
+                ${item.proveedor ? `· <span class="font-medium text-emerald-800">${escapeAttr(item.proveedor)}</span>` : ''}
                 · 1 ${escapeAttr(uComp)} = ${item.piezasPorEmpaque || 1} ${escapeAttr(uSal)}${escapeAttr(areaLabel)}
               </p>
             </div>
@@ -1984,13 +2017,14 @@
         if (!q) return true;
         return (
           c.nombre.toLowerCase().includes(q) ||
+          (c.proveedor || '').toLowerCase().includes(q) ||
           (c.codigo || '').toLowerCase().includes(q) ||
           (c.codigoAlterno || '').toLowerCase().includes(q)
         );
       });
 
       if (items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="6" class="py-6 text-center text-slate-400">No hay productos registrados con este filtro.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="7" class="py-6 text-center text-slate-400">No hay productos registrados con este filtro.</td></tr>';
         return;
       }
 
@@ -2001,6 +2035,7 @@
         tr.className = 'hover:bg-slate-50';
         tr.innerHTML = `
           <td class="py-2.5 px-3 font-semibold text-slate-900">${escapeAttr(item.nombre)}</td>
+          <td class="py-2.5 px-3 text-xs font-medium text-slate-700">${item.proveedor ? escapeAttr(item.proveedor) : '<span class="italic text-slate-400">Sin asignar</span>'}</td>
           <td class="py-2.5 px-3 font-mono text-xs text-slate-600">${item.codigo ? escapeAttr(item.codigo) : '<span class="italic text-slate-400">Sin código</span>'}</td>
           <td class="py-2.5 px-3 text-right font-semibold">1 ${escapeAttr(uComp)} = ${item.piezasPorEmpaque || 1} ${escapeAttr(uSal)}</td>
           <td class="py-2.5 px-3 text-right font-semibold text-emerald-700">${formatCurrency(item.costoEmpaque)} / ${escapeAttr(uComp)}</td>
@@ -2039,6 +2074,7 @@
       if (!item) return;
       document.getElementById('editCatalogId').value = item.id;
       document.getElementById('catNombreInput').value = item.nombre;
+      document.getElementById('catProveedorInput').value = item.proveedor || '';
       document.getElementById('catCodigoInput').value = item.codigo || '';
       document.getElementById('catAlternoInput').value = item.codigoAlterno || '';
       document.getElementById('catUnidadMedidaInput').value = item.unidadMedida || 'Pieza';
@@ -2054,6 +2090,7 @@
     function resetFullCatalogForm() {
       document.getElementById('fullCatalogForm').reset();
       document.getElementById('editCatalogId').value = '';
+      document.getElementById('catProveedorInput').value = '';
       document.getElementById('catalogFormTitle').textContent = 'Alta de Producto Existente';
       document.getElementById('saveFullCatalogBtn').textContent = 'Guardar Producto en Catálogo';
       document.getElementById('cancelEditCatalogBtn').classList.add('hidden');
@@ -2074,13 +2111,19 @@
       const entradaSelect = document.getElementById('proveedorSelect');
       const editSelect = document.getElementById('editMovProveedor');
       const filterSelect = document.getElementById('bitacoraProveedorFilter');
+      const quickCatProvSelect = document.getElementById('newCatProveedor');
+      const fullCatProvSelect = document.getElementById('catProveedorInput');
 
       const currentEntrada = entradaSelect.value;
       const currentFilter = filterSelect.value;
+      const currentQuickCatProv = quickCatProvSelect ? quickCatProvSelect.value : '';
+      const currentFullCatProv = fullCatProvSelect ? fullCatProvSelect.value : '';
 
       entradaSelect.innerHTML = '';
       editSelect.innerHTML = '<option value="N/A">N/A</option>';
       filterSelect.innerHTML = '<option value="TODOS">Todos los proveedores</option>';
+      if (quickCatProvSelect) quickCatProvSelect.innerHTML = '<option value="">Sin proveedor asignado</option>';
+      if (fullCatProvSelect) fullCatProvSelect.innerHTML = '<option value="">Sin proveedor asignado</option>';
 
       providers.forEach((p) => {
         const opt1 = document.createElement('option');
@@ -2097,6 +2140,20 @@
         opt3.value = p.nombre;
         opt3.textContent = p.nombre;
         filterSelect.appendChild(opt3);
+
+        if (quickCatProvSelect) {
+          const opt4 = document.createElement('option');
+          opt4.value = p.nombre;
+          opt4.textContent = p.nombre;
+          quickCatProvSelect.appendChild(opt4);
+        }
+
+        if (fullCatProvSelect) {
+          const opt5 = document.createElement('option');
+          opt5.value = p.nombre;
+          opt5.textContent = p.nombre;
+          fullCatProvSelect.appendChild(opt5);
+        }
       });
 
       if (currentEntrada && providers.some((p) => p.nombre === currentEntrada)) {
@@ -2104,6 +2161,12 @@
       }
       if (currentFilter) {
         filterSelect.value = currentFilter;
+      }
+      if (quickCatProvSelect && currentQuickCatProv) {
+        quickCatProvSelect.value = currentQuickCatProv;
+      }
+      if (fullCatProvSelect && currentFullCatProv) {
+        fullCatProvSelect.value = currentFullCatProv;
       }
     }
 
@@ -3111,6 +3174,7 @@
       document.getElementById('addCatalogForm').addEventListener('submit', (e) => {
         e.preventDefault();
         const nombre = document.getElementById('newCatNombre').value.trim();
+        const proveedor = document.getElementById('newCatProveedor').value.trim();
         const codigo = document.getElementById('newCatCodigo').value.trim();
         const unidadMedida = document.getElementById('newCatUnidadMedida').value;
         const unidadSalida = document.getElementById('newCatUnidadSalida').value;
@@ -3126,6 +3190,7 @@
         const newItem = {
           id: codigo || `CAT-${Date.now().toString().slice(-6)}`,
           nombre,
+          proveedor,
           codigo,
           codigoAlterno: '',
           unidadMedida,
@@ -3151,6 +3216,7 @@
         e.preventDefault();
         const editId = document.getElementById('editCatalogId').value;
         const nombre = document.getElementById('catNombreInput').value.trim();
+        const proveedor = document.getElementById('catProveedorInput').value.trim();
         const codigo = document.getElementById('catCodigoInput').value.trim();
         const codigoAlterno = document.getElementById('catAlternoInput').value.trim();
         const unidadMedida = document.getElementById('catUnidadMedidaInput').value;
@@ -3173,6 +3239,7 @@
             catalog[idx] = {
               ...catalog[idx],
               nombre,
+              proveedor,
               codigo,
               codigoAlterno,
               unidadMedida,
@@ -3191,6 +3258,7 @@
           catObj = {
             id: codigo || `CAT-${Date.now().toString().slice(-6)}`,
             nombre,
+            proveedor,
             codigo,
             codigoAlterno,
             unidadMedida,
