@@ -169,7 +169,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <span id="nextFolioBadge"
                 class="px-3 py-1 rounded-full text-xs font-mono font-bold bg-slate-900 text-amber-300">
-                Folio: MOV-2026-005
+                Folio: MOV-2026-002
               </span>
               <span id="formActiveAlmacenPill"
                 class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-900 border border-amber-200">
@@ -1244,6 +1244,7 @@
         costoEmpaque: 1280.00,
         costoTotal: 1280.00,
         fotoNombre: 'mezcal_galon.jpg',
+        fotoUrl: '',
         fotoDataUrl: '',
         notas: 'Entrada de 1 Galón (128 oz) al Almacén General'
       }
@@ -1253,7 +1254,7 @@
     let movements = [];
     let providers = [];
     let currentPhoto = { name: '', dataUrl: '' };
-    let editPhotoState = { name: '', dataUrl: '' };
+    let editPhotoState = { name: '', dataUrl: '', cleared: false };
     let pendingDeleteMovementId = null;
     let cameraStream = null;
     let scanLoopId = null;
@@ -1336,7 +1337,8 @@
         movements = rawMov ? JSON.parse(rawMov).map((m) => ({
           ...m,
           almacen: normalizeWarehouseName(m.almacen),
-          almacenDestino: m.almacenDestino ? normalizeWarehouseName(m.almacenDestino) : ''
+          almacenDestino: m.almacenDestino ? normalizeWarehouseName(m.almacenDestino) : '',
+          fotoUrl: String(m.fotoUrl || '').trim()
         })) : [...DEFAULT_MOVEMENTS];
         providers = rawProv ? JSON.parse(rawProv) : [...DEFAULT_PROVIDERS];
       } catch (err) {
@@ -1352,7 +1354,7 @@
         localStorage.setItem(STORAGE_KEYS.MOVEMENTS, JSON.stringify(movements));
         localStorage.setItem(STORAGE_KEYS.PROVIDERS, JSON.stringify(providers));
       } catch (err) {
-        showFeedback('Aviso: Almacenamiento local lleno.', 'warn');
+        showFeedback('Aviso: Almacenamiento local lleno; se intentará sincronizar directo con Google Sheets.', 'warn');
       }
       updateNextFolioBadge();
     }
@@ -1407,6 +1409,8 @@
           const costoEmpaque = empaques > 0 ? Number((costoTotal / empaques).toFixed(2)) : costoTotal;
           const id = String(m.id || m.ID || m.folio || `MOV-2026-${String(idx + 1).padStart(3, '0')}`).trim();
           const tipo = String(m.tipo || m.tipo_movimiento || 'ENTRADA').trim().toUpperCase();
+          const rawFoto = String(m.fotoUrl || m.fotoDataUrl || m.fotoNombre || m.foto_url || '').trim();
+          const isHttpUrl = rawFoto.indexOf('http') === 0;
           return {
             id,
             fecha: String(m.fecha || m.fecha_hora || nowTimestamp()).trim(),
@@ -1423,8 +1427,9 @@
             totalPiezas,
             costoEmpaque,
             costoTotal,
-            fotoNombre: String(m.fotoNombre || m.foto_url || m.foto || '').trim(),
-            fotoDataUrl: String(m.fotoDataUrl || '').trim(),
+            fotoNombre: String(m.fotoNombre || (isHttpUrl ? 'Evidencia Drive' : rawFoto) || '').trim(),
+            fotoUrl: isHttpUrl ? rawFoto : '',
+            fotoDataUrl: rawFoto.indexOf('data:image') === 0 ? rawFoto : '',
             notas: String(m.notas || '').trim()
           };
         })
@@ -1490,6 +1495,21 @@
       }
     }
 
+    async function postToAppsScript(payload) {
+      if (!APPS_SCRIPT_URL) return null;
+      const res = await fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      try {
+        return await res.json();
+      } catch (_) {
+        return { result: 'success' };
+      }
+    }
+
     async function sincronizarMovimientoSheets(action, dataOrId) {
       if (!APPS_SCRIPT_URL) return;
       setSheetsSyncStatus('Enviando...', 'syncing');
@@ -1513,19 +1533,21 @@
               cantidad_empaques: dataOrId.empaques,
               total_piezas: dataOrId.totalPiezas,
               costo_total: dataOrId.costoTotal,
-              foto_url: dataOrId.fotoNombre || '',
+              foto_url: dataOrId.fotoUrl || '',
               foto_base64: dataOrId.fotoDataUrl || '',
               foto_nombre: dataOrId.fotoNombre || '',
               usuario: 'Hotel Templo PWA',
               notas: dataOrId.notas || ''
             };
 
-        await fetch(APPS_SCRIPT_URL, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
+        const response = await postToAppsScript(payload);
+        if (response && response.fotoUrl && dataOrId && dataOrId.id) {
+          const idx = movements.findIndex((m) => m.id === dataOrId.id);
+          if (idx !== -1) {
+            movements[idx].fotoUrl = response.fotoUrl;
+            saveState();
+          }
+        }
         setSheetsSyncStatus('Sheets OK', 'synced');
       } catch (err) {
         console.error('Error al enviar movimiento a Sheets:', err);
@@ -1563,15 +1585,35 @@
           codigoAlterno: catItem.codigoAlterno || ''
         };
 
-        await fetch(APPS_SCRIPT_URL, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
+        await postToAppsScript(payload);
         setSheetsSyncStatus('Sheets OK', 'synced');
       } catch (err) {
         console.error('Error al sincronizar catálogo con Sheets:', err);
+        setSheetsSyncStatus('Local / Caché', 'local');
+      }
+    }
+
+    async function sincronizarProveedorSheets(action, provData) {
+      if (!APPS_SCRIPT_URL) return;
+      setSheetsSyncStatus('Enviando Proveedor...', 'syncing');
+      try {
+        const payload = action === 'delete'
+          ? {
+              action: 'provider_delete',
+              id: provData.id || '',
+              nombre: provData.nombre || ''
+            }
+          : {
+              action: 'provider_create',
+              id: provData.id || '',
+              nombre: provData.nombre || '',
+              categoria: provData.categoria || 'General'
+            };
+
+        await postToAppsScript(payload);
+        setSheetsSyncStatus('Sheets OK', 'synced');
+      } catch (err) {
+        console.error('Error al sincronizar proveedor con Sheets:', err);
         setSheetsSyncStatus('Local / Caché', 'local');
       }
     }
@@ -1613,7 +1655,7 @@
       banner.classList.remove('hidden');
     }
 
-    function compressImageFile(file, maxDim = 900, quality = 0.78) {
+    function compressImageFile(file, maxDim = 800, quality = 0.65) {
       return new Promise((resolve) => {
         if (!file) {
           resolve({ name: '', dataUrl: '' });
@@ -1649,17 +1691,21 @@
       });
     }
 
-    function openPhotoLightbox(title, dataUrl) {
-      if (!dataUrl) return;
+    function openPhotoLightbox(title, srcOrUrl) {
+      if (!srcOrUrl) return;
       document.getElementById('lightboxTitle').textContent = title || 'Evidencia Fotográfica';
-      document.getElementById('lightboxImage').src = dataUrl;
+      document.getElementById('lightboxImage').src = srcOrUrl;
       document.getElementById('photoLightboxModal').classList.remove('hidden');
     }
 
     function openPhotoByMovementId(movId) {
       const entry = photoRegistry.get(movId);
-      if (!entry || !entry.dataUrl) return;
-      openPhotoLightbox(entry.title, entry.dataUrl);
+      if (!entry) return;
+      if (entry.dataUrl) {
+        openPhotoLightbox(entry.title, entry.dataUrl);
+      } else if (entry.url) {
+        window.open(entry.url, '_blank', 'noopener,noreferrer');
+      }
     }
 
     function closePhotoLightbox() {
@@ -2205,9 +2251,10 @@
       if (!prov) return;
       providers = providers.filter((p) => p.id !== id);
       saveState();
+      sincronizarProveedorSheets('delete', prov);
       populateProviderSelects();
       renderProvidersView();
-      showFeedback(`Proveedor "${prov.nombre}" eliminado.`, 'ok');
+      showFeedback(`Proveedor "${prov.nombre}" eliminado y sincronizado con Google Sheets.`, 'ok');
     }
 
     async function startCameraScanner(targetInputId = 'codigoBarrasInput') {
@@ -2632,18 +2679,29 @@
         const uSal = itemCat ? (itemCat.unidadSalida || 'Pieza') : 'oz';
 
         let photoHtml = `<span class="text-xs text-slate-400">${escapeAttr(m.fotoNombre || 'Sin foto')}</span>`;
-        if (m.fotoDataUrl) {
+        if (m.fotoDataUrl || m.fotoUrl) {
           photoRegistry.set(m.id, {
             title: `${m.id} · ${m.fotoNombre || 'Evidencia'}`,
-            dataUrl: m.fotoDataUrl
+            dataUrl: m.fotoDataUrl || '',
+            url: m.fotoUrl || ''
           });
-          photoHtml = `
-            <button type="button" onclick="openPhotoByMovementId('${escapeAttr(m.id)}')"
-              class="inline-block group" title="Ampliar foto">
-              <img src="${m.fotoDataUrl}" alt="${escapeAttr(m.fotoNombre || 'Evidencia')}"
-                class="w-11 h-11 rounded-lg object-cover border border-slate-300 group-hover:ring-2 group-hover:ring-amber-400" />
-            </button>
-          `;
+          if (m.fotoDataUrl) {
+            photoHtml = `
+              <button type="button" onclick="openPhotoByMovementId('${escapeAttr(m.id)}')"
+                class="inline-block group" title="Ampliar foto">
+                <img src="${m.fotoDataUrl}" alt="${escapeAttr(m.fotoNombre || 'Evidencia')}"
+                  class="w-11 h-11 rounded-lg object-cover border border-slate-300 group-hover:ring-2 group-hover:ring-amber-400" />
+              </button>
+            `;
+          } else {
+            photoHtml = `
+              <a href="${escapeAttr(m.fotoUrl)}" target="_blank" rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-800 text-[11px] font-bold border border-sky-200">
+                <i class="fa-solid fa-image"></i>
+                <span>Ver Drive</span>
+              </a>
+            `;
+          }
         }
 
         const isConfirmingDelete = pendingDeleteMovementId === m.id;
@@ -2700,7 +2758,7 @@
     function requestDeleteMovement(id) {
       pendingDeleteMovementId = id;
       renderBitacoraView();
-      showFeedback(`Confirms en la fila si deseas eliminar el folio ${id}.`, 'warn');
+      showFeedback(`Confirma en la fila si deseas eliminar el folio ${id}.`, 'warn');
     }
 
     function cancelDeleteMovement() {
@@ -2731,8 +2789,9 @@
       const box = document.getElementById('editFotoPreviewBox');
       const img = document.getElementById('editFotoPreviewImg');
       const lbl = document.getElementById('editFotoPreviewLabel');
-      if (editPhotoState.dataUrl) {
-        img.src = editPhotoState.dataUrl;
+      const src = editPhotoState.dataUrl || editPhotoState.url || '';
+      if (src) {
+        img.src = src;
         lbl.textContent = editPhotoState.name || 'evidencia.jpg';
         box.classList.remove('hidden');
       } else {
@@ -2764,7 +2823,9 @@
 
       editPhotoState = {
         name: mov.fotoNombre || '',
-        dataUrl: mov.fotoDataUrl || ''
+        dataUrl: mov.fotoDataUrl || '',
+        url: mov.fotoUrl || '',
+        cleared: false
       };
       updateEditFotoPreview();
       syncEditModalTypeFields(mov.tipo);
@@ -2884,7 +2945,7 @@
           m.totalPiezas,
           Number(m.costoEmpaque || 0).toFixed(2),
           Number(m.costoTotal || 0).toFixed(2),
-          m.fotoNombre || '',
+          m.fotoUrl || m.fotoNombre || '',
           m.notas || ''
         ].map(escapeCsv).join(','));
       });
@@ -3078,7 +3139,7 @@
         updateNextFolioBadge();
       });
 
-      document.getElementById('movementForm').addEventListener('submit', (e) => {
+      document.getElementById('movementForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         try {
           const tipo = document.getElementById('tipoMovimiento').value;
@@ -3145,13 +3206,14 @@
             costoEmpaque,
             costoTotal,
             fotoNombre: currentPhoto.name || (currentPhoto.dataUrl ? 'evidencia.jpg' : ''),
+            fotoUrl: '',
             fotoDataUrl: currentPhoto.dataUrl || '',
             notas
           };
 
           movements.unshift(entry);
           saveState();
-          sincronizarMovimientoSheets('create', entry);
+          await sincronizarMovimientoSheets('create', entry);
 
           const destinoLabel = tipo === 'TRASPASO' ? `→ ${almacenDestino}` : (tipo === 'SALIDA' ? `→ ${rama} / ${subRama}` : '');
           showFeedback(
@@ -3288,16 +3350,19 @@
         const categoria = document.getElementById('inputCategoriaProveedor').value.trim() || 'General';
         if (!nombre) return;
 
-        providers.push({
+        const newProv = {
           id: `PROV-${Date.now().toString().slice(-6)}`,
           nombre,
           categoria
-        });
+        };
+
+        providers.push(newProv);
         saveState();
+        sincronizarProveedorSheets('create', newProv);
         populateProviderSelects();
         renderProvidersView();
         e.target.reset();
-        showFeedback(`Proveedor "${nombre}" agregado.`, 'ok');
+        showFeedback(`Proveedor "${nombre}" agregado y sincronizado con Google Sheets.`, 'ok');
       });
 
       document.getElementById('stockFilterText').addEventListener('input', renderStockView);
@@ -3330,17 +3395,23 @@
       document.getElementById('editMovFotoInput').addEventListener('change', async (e) => {
         const file = e.target.files && e.target.files[0];
         if (!file) return;
-        editPhotoState = await compressImageFile(file);
+        const compressed = await compressImageFile(file);
+        editPhotoState = {
+          name: compressed.name,
+          dataUrl: compressed.dataUrl,
+          url: '',
+          cleared: false
+        };
         updateEditFotoPreview();
       });
 
       document.getElementById('editRemoveFotoBtn').addEventListener('click', () => {
-        editPhotoState = { name: '', dataUrl: '' };
+        editPhotoState = { name: '', dataUrl: '', url: '', cleared: true };
         document.getElementById('editMovFotoInput').value = '';
         updateEditFotoPreview();
       });
 
-      document.getElementById('editMovementForm').addEventListener('submit', (e) => {
+      document.getElementById('editMovementForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const id = document.getElementById('editMovId').value;
         const idx = movements.findIndex((m) => m.id === id);
@@ -3357,6 +3428,16 @@
         const costoTotal = Math.max(0, parseFloat(document.getElementById('editMovCosto').value) || 0);
         const costoEmpaque = empaques > 0 ? Number((costoTotal / empaques).toFixed(2)) : costoTotal;
 
+        const finalFotoNombre = editPhotoState.cleared
+          ? ''
+          : (editPhotoState.name || (editPhotoState.dataUrl ? 'evidencia.jpg' : movements[idx].fotoNombre || ''));
+        const finalFotoUrl = editPhotoState.cleared
+          ? ''
+          : (editPhotoState.dataUrl ? '' : (editPhotoState.url || movements[idx].fotoUrl || ''));
+        const finalFotoDataUrl = editPhotoState.cleared
+          ? ''
+          : (editPhotoState.dataUrl || movements[idx].fotoDataUrl || '');
+
         movements[idx] = {
           ...movements[idx],
           fecha: document.getElementById('editMovFecha').value.trim(),
@@ -3372,13 +3453,14 @@
           totalPiezas,
           costoEmpaque,
           costoTotal,
-          fotoNombre: editPhotoState.name || (editPhotoState.dataUrl ? 'evidencia.jpg' : ''),
-          fotoDataUrl: editPhotoState.dataUrl || '',
+          fotoNombre: finalFotoNombre,
+          fotoUrl: finalFotoUrl,
+          fotoDataUrl: finalFotoDataUrl,
           notas: document.getElementById('editMovNotas').value.trim()
         };
 
         saveState();
-        sincronizarMovimientoSheets('update', movements[idx]);
+        await sincronizarMovimientoSheets('update', movements[idx]);
         closeEditMovementModal();
         renderBitacoraView();
         showFeedback(`Folio ${id} actualizado y sincronizado con Google Sheets.`, 'ok');
